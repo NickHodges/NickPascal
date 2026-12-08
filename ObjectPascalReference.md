@@ -253,7 +253,7 @@ Rules:
 
 #### 1.8.1 Multi-Line String Literals
 
-As of Delphi 11, multi-line string literals are supported using a delimiter of any odd number of single-quote characters ≥ 3. The most common form uses triple quotes (`'''`), but five (`'''''`), seven (`'''''''`), or any higher odd count may be used. This allows embedding triple quotes (or any shorter odd-quoted sequence) within the string literal.
+As of Delphi 12 (Athens; RAD Studio 12.0), multi-line string literals are supported using a delimiter of any odd number of single-quote characters ≥ 3. The most common form uses triple quotes (`'''`), but five (`'''''`), seven (`'''''''`), or any higher odd count may be used. This allows embedding triple quotes (or any shorter odd-quoted sequence) within the string literal.
 
 ```
 MULTILINE_STRING = ODD_QUOTES { ANY_CHAR } ODD_QUOTES ;
@@ -267,8 +267,9 @@ Rules:
 3. The opening delimiter must be followed by a line terminator; the content begins on the next line.
 4. The closing delimiter must appear on its own line, preceded only by optional whitespace.
 5. The leading whitespace of the closing delimiter line determines the *indentation prefix*. This prefix is stripped from each content line.
-6. The resulting string uses the platform's native line ending.
+6. Line breaks inside the literal are emitted according to the `{$TEXTBLOCK}` directive, which is in effect where the literal appears: `{$TEXTBLOCK NATIVE}` (the default; the target platform's line ending), `{$TEXTBLOCK CR}`, `{$TEXTBLOCK LF}`, or `{$TEXTBLOCK CRLF}`.
 7. Using a delimiter with more quotes allows the string body to contain sequences of fewer quotes. For example, a five-quote delimiter (`'''''`) allows triple quotes (`'''`) to appear in the string content.
+8. Delphi 11 and earlier reject this syntax; Delphi 12 also removed the earlier 255-character limit on a single quoted string literal.
 
 ### 1.9 Comments
 
@@ -324,8 +325,8 @@ Rules:
 | `..`   | Range (subrange)            |
 | `(.`   | Alternative for `[`         |
 | `.)`   | Alternative for `]`         |
-| `<<`   | Left shift (overloaded ops) |
-| `>>`   | Right shift (overloaded ops)|
+
+Object Pascal has **no** `<<` or `>>` tokens. Shifts are written with the keyword operators `shl` and `shr` ([§1.10.3](#1103-keyword-operators)); records overload them through the operator names `LeftShift` and `RightShift` ([§10.4](#104-operator-overloading)). A lexer shall therefore scan `<<` and `>>` as two separate `<` or `>` tokens. This matters for generics: the `>>` that closes a nested instantiation such as `TList<TList<Integer>>` is two closing angle brackets ([§11.2.0](#1120-lexer-disambiguation-for--and-)).
 
 #### 1.10.3 Keyword Operators
 
@@ -353,7 +354,17 @@ When multiple token interpretations are possible, the lexer shall use the **maxi
 
 Object Pascal uses **explicit semicolons** as statement separators (not terminators). A semicolon separates two statements; it does not terminate a single statement. Consequently:
 
-- A semicolon before **`end`**, **`else`**, **`except`**, **`finally`**, or **`until`** is optional (it separates from an empty statement).
+- A semicolon before **`end`**, **`except`**, **`finally`**, or **`until`** is optional (it separates the last statement from an empty statement).
+- A semicolon immediately before the **`else`** of an **`if`** statement is a **compile-time error** (`E2153 ';' not allowed before 'ELSE'`). The semicolon would end the `if` statement, leaving `else` with no `if` to attach to:
+
+  ```pascal
+  if X > 0 then
+    WriteLn('positive');   // ERROR: this ';' ends the if statement
+  else
+    WriteLn('not positive');
+  ```
+
+  By contrast, a semicolon before the `else` of a **`case`** statement, or before the `else` of a `try..except` handler list, is permitted, because in those constructs `else` follows a list of selectors or handlers rather than a single statement ([§6.6](#66-the-case-statement), [§13.3](#133-the-tryexcept-statement)).
 - A missing semicolon between two statements is a compile-time error.
 
 ---
@@ -711,11 +722,12 @@ type
 Rules:
 
 1. By default, the first element has ordinal value 0, and each subsequent element has a value one greater than its predecessor.
-2. An explicit `= CONST_EXPR` assigns a specific ordinal value. Subsequent elements without explicit values continue incrementing from the specified value.
-3. Values need not be contiguous, but each must be greater than the previous. Duplicate values are not permitted.
-4. The element identifiers are declared in the scope enclosing the type declaration (not scoped to the type).
-5. **Scoped enumerations** (Delphi 2009+): When `{$SCOPEDENUMS ON}` is active, enumeration elements are scoped to their type and must be qualified: `TColor.clRed`. Without this directive, both `clRed` and `TColor.clRed` are valid.
-6. The underlying storage size is chosen to accommodate all values: 1 byte if max ≤ 255, 2 bytes if max ≤ 65535, 4 bytes otherwise. The `{$Z}` directive can override minimum storage size.
+2. An explicit `= CONST_EXPR` assigns a specific ordinal value. The expression may refer to elements declared earlier in the same list: `(Small = 5, Medium = 10, Large = Small + Medium)` gives `Large` the ordinal 15. Subsequent elements without explicit values continue incrementing from the previous element's value.
+3. Explicit values need not be contiguous, and they need not be unique: two elements may share an ordinal value, in which case they denote the **same** value. In `(e1, e2, e3 = 1)`, `e1` is 0 and both `e2` and `e3` are 1. A conforming implementation shall accept duplicates.
+4. An enumerated type in which any element has an explicitly assigned ordinal value has **no RTTI** for its element names: `TypeInfo` cannot be applied to it, and RTTI-based routines such as `GetEnumName` cannot be used with it. Such types are intended mainly for interop with external numeric codes.
+5. The element identifiers are declared in the scope enclosing the type declaration (not scoped to the type).
+6. **Scoped enumerations** (Delphi 2009+): When `{$SCOPEDENUMS ON}` is active, enumeration elements are scoped to their type and must be qualified: `TColor.clRed`. Without this directive, both `clRed` and `TColor.clRed` are valid.
+7. The underlying storage size is chosen to accommodate all values: 1 byte if max ≤ 255, 2 bytes if max ≤ 65535, 4 bytes otherwise. The `{$Z}` directive can override minimum storage size.
 
 #### 3.3.5 Subrange Types
 
@@ -1301,7 +1313,7 @@ Labels are targets for `goto` statements. Their use is strongly discouraged. Lab
 CONST_DECL = IDENT [ ':' TYPE ] '=' CONST_EXPR ';' ;
 ```
 
-When no type is given, the constant's type is inferred from the expression. A typed constant with a simple type is a true compile-time constant.
+When no type is given, the declaration is a **true constant** and its type is inferred from the expression. When a type is given (`Ident: Type = Value`), the declaration is a **typed constant** ([§4.3.2](#432-typed-constants-initialized-variables)) — even when the type is a simple type such as `Integer`. Typed constants are not true constants: they occupy storage and cannot appear in constant expressions (array bounds, case labels, subrange bounds, other true-constant declarations, etc.).
 
 ```pascal
 const
@@ -1313,9 +1325,11 @@ const
 
 #### 4.3.2 Typed Constants (Initialized Variables)
 
-When `{$J+}` (the default) or `{$WRITEABLECONST ON}` is active, typed constants are **writable** — they are actually initialized global variables that persist across calls. This has been the default since the earliest Delphi versions, for backward compatibility with legacy Pascal code that relied on typed constants acting as persistent initialized variables.
+When `{$J-}` / `{$WRITEABLECONST OFF}` is active — **the default** — typed constants are **read-only**: any attempt to assign to one is a compile-time error.
 
-When `{$J-}` is explicitly set, typed constants are **read-only** after initialization.
+When `{$J+}` / `{$WRITEABLECONST ON}` is explicitly set, typed constants are **writable** — they are in essence initialized variables, and a typed constant declared inside a routine keeps its value between calls (like a C `static` local). Typed constants were always writable in early versions of Delphi and Turbo Pascal; the default changed to `{$J-}` in Delphi 6. `{$J+}` exists for compiling legacy code; new code should use initialized variables instead.
+
+In either state, a typed constant is not a true constant and cannot be used in a constant expression ([§4.3.1](#431-true-constants)).
 
 Typed constants of structured types (arrays, records) use aggregate constant syntax:
 
@@ -1450,19 +1464,31 @@ Rules:
 THREADVAR_SECTION = 'threadvar' { VAR_DECL } ;
 ```
 
-`threadvar` declares variables with **thread-local storage (TLS)**. Each thread has its own independent copy of the variable. Thread-local variables are zero-initialized for threads created by the Delphi RTL (`TThread`, `System.Generics`, etc.).
+`threadvar` declares variables with **thread-local storage (TLS)**. Each thread has its own independent copy of the variable, and each copy starts out zero-filled (so a managed-type threadvar starts as `''`, `nil`, or `Unassigned`).
 
 Restrictions:
 
 - Cannot have initializers (no `= value` syntax).
-- Cannot be of a type that requires compiler-managed initialization: interfaces and `Variant` are problematic -- the compiler cannot guarantee per-thread initialization/finalization for them.
+- May be declared only at unit or program level, not as local variables inside a routine.
 
-Semantics and caveats:
+Managed types (long strings, wide strings, dynamic arrays, variants, and interfaces):
 
-- **New thread initialization.** Threads created directly via OS APIs (e.g., `CreateThread` on Windows) without going through the Delphi RTL will have their threadvar values zero-initialized but the RTL initialization hooks will not run. Managed-type threadvars may be in an inconsistent state in such threads.
-- **No finalization guarantee.** When a thread exits, Delphi finalizes managed threadvar fields for RTL-managed threads. Threads created outside the RTL may not trigger this cleanup, causing leaks.
+- These types **may** be declared as `threadvar`, but the compiler **does not finalize them** when a thread ends. Each thread's copy is never released automatically, whether the thread was created with `TThread` or directly with an OS API. Heap memory a thread allocated through such a variable therefore leaks, and an interface it holds is never released, unless the thread itself clears the variable before it terminates:
+
+  ```pascal
+  threadvar
+    S: string;
+  ...
+  // last thing the thread does before it ends:
+  S := '';  // releases this thread's copy
+  ```
+
+- Embarcadero's documentation discourages using managed types in `threadvar` for this reason. Prefer unmanaged types (integers, pointers, records without managed fields), or keep per-thread managed state in fields of a `TThread` descendant, where the object's destructor finalizes it normally.
+
+Other semantics:
+
 - **Per-thread instance.** Each threadvar is effectively a separate variable per thread; changes in one thread are invisible to all others.
-- For managed types in multi-threaded code, prefer `threadvar` with RTL-created threads (which properly handle per-thread initialization and finalization). Third-party libraries such as Spring4D provide a `TThreadLocal<T>` wrapper for additional safety.
+- **Address is per-thread.** `@V` yields the address of the *current* thread's copy; passing that pointer to another thread gives it access to the first thread's copy, not its own.
 
 ### 4.7 Portability Directives
 
@@ -2095,6 +2121,8 @@ Multiple designators are processed left to right; later ones take precedence:
 with A, B do   // equivalent to: with A do with B do
   Foo;         // B.Foo takes precedence over A.Foo
 ```
+
+Inside the `with` body, members of the designators take precedence over **all** other identifiers in scope, including local variables, parameters, and members of `Self` ([Appendix E.1](#e1-name-lookup-order)).
 
 **Caution:** `with` can cause subtle bugs when the type of the designator changes (e.g., a field is added or renamed). Many style guides discourage its use. For a `with` designator that is a plain variable, the generated code is equivalent to writing out fully-qualified references. However, when the designator is an expression with side effects (a function call, a property with a getter method), `with` evaluates it exactly once and reuses the result — refactoring away from `with` by repeating that expression will call it multiple times, changing behavior.
 
@@ -3342,7 +3370,7 @@ The `<` and `>` tokens serve a dual role in Object Pascal: they are both **relat
 
 1. **After a declared generic type name** — when `<` immediately follows an identifier that the compiler has already resolved as a declared generic type or generic method, it is treated as the opening angle bracket of a type argument list, not the less-than operator. The compiler completes the generic instantiation by reading type arguments until the matching `>`.
 2. **In all other expression contexts** — `<` and `>` are relational operators, parsed with the usual precedence rules.
-3. **Closing `>>`** — the token sequence `>>` (two consecutive `>` characters) that closes a nested generic instantiation (e.g., `TList<TStack<Integer>>`) is parsed as **two separate closing brackets**, not as the right-shift operator `shr`. The parser tracks generic nesting depth to make this determination.
+3. **Closing `>>`** — two consecutive `>` characters that close a nested generic instantiation (e.g., `TList<TStack<Integer>>`) are simply two `>` tokens. Object Pascal has no `>>` token (right shift is the keyword `shr`; see [§1.10.2](#1102-multi-character-tokens)), so the lexer needs no special case here; the parser matches each `>` against the current generic nesting depth.
 
 The disambiguation is entirely context-driven. A parser must maintain a symbol table that records which identifiers are generic types so that it can make the correct choice at the `<` token.
 
@@ -3562,7 +3590,7 @@ Generic types can also be used as type arguments:
 var Dict: TDictionary<string, TList<Integer>>;
 ```
 
-The `>>` at the end is correctly parsed as two closing angle brackets (not a shift operator) in a generic context.
+The `>>` at the end is two `>` tokens, each closing one level of generic nesting (Object Pascal has no `>>` shift token — see [§1.10.2](#1102-multi-character-tokens)).
 
 ---
 
@@ -3638,25 +3666,34 @@ Rules:
 1. Captured variables are captured **by reference**, not by value. Changes to the variable inside the anonymous method affect the original, and vice versa.
 2. Captured variables are **lifetime-extended**: they are moved from the stack to a hidden reference-counted **capture object** (implemented as a compiler-generated interface). They survive as long as any anonymous method referencing them exists.
 3. Multiple anonymous methods in the same scope share the same capture object (and thus the same captured variables).
-4. The compiler special-cases the control variable of a `for` statement (`for I := A to B do` and `for I in Collection do`): when that variable is captured by an anonymous method inside the loop body, each iteration automatically receives its own fresh capture. This avoids the classic "all closures see the final value" bug familiar from other languages (C++, pre-fix C#, JavaScript `var`) — no manual workaround is needed for a `for` loop's own control variable.
-
-   The gotcha does still apply to an ordinary variable that a loop merely increments and is *not* itself the `for` loop's control variable (e.g. a counter in a `while` loop) — such a variable shares a single storage location across iterations, so closures capturing it directly all see whatever value it holds when they finally execute. The workaround there is to copy it to a local variable declared inside the loop body before capturing:
+4. **Loop variables are not special.** Capture happens per routine activation, not per loop iteration: the compiler moves every captured local into a single capture object (frame object) created when the enclosing routine is entered. A `for` loop's control variable is therefore one storage location shared by every anonymous method created in the loop. All of those closures see the variable's *current* value when they run — typically the value it held when the loop finished — not the value it had when each closure was created. This is the classic "all closures see the final value" gotcha, and unlike C# 5+ `foreach`, Delphi does **not** give each iteration a fresh copy. The same applies to `for..in` control variables and to inline `for var I := ...` loop variables.
 
 ```pascal
-var I := 0;
-while I <= 9 do
-begin
-  var LocalCopy := I;  // new local per iteration
+for I := 0 to 9 do
   Procs[I] :=
     procedure
     begin
-      WriteLn(LocalCopy);  // each closure captures its own LocalCopy
+      WriteLn(I);  // all ten closures share the single captured I
     end;
-  Inc(I);
-end;
+for P in Procs do
+  P();           // every call prints the same value, not 0..9
 ```
 
-Each iteration creates a new `LocalCopy` variable with its own captured lifetime, so each anonymous method sees the value of `I` at the time it was copied — necessary here because `I` is an ordinary variable, not a `for` loop's control variable.
+   Declaring a fresh inline variable inside the loop body does **not** fix this either, because that inline variable is also hoisted into the same per-routine capture object. The reliable workaround is to capture the value through a separate routine call, which creates a new activation (and a new capture object) for each iteration:
+
+```pascal
+function MakeProc(Value: Integer): TProc;
+begin
+  Result :=
+    procedure
+    begin
+      WriteLn(Value);  // Value belongs to this call's own capture object
+    end;
+end;
+
+for I := 0 to 9 do
+  Procs[I] := MakeProc(I);  // each closure now prints its own value
+```
 
 ### 12.4 Implementation Details
 
@@ -3892,10 +3929,12 @@ The `try..finally` pattern is the standard idiom for object lifetime management.
 #### 14.2.1 FreeAndNil
 
 ```pascal
-procedure FreeAndNil(var Obj: TObject);
+procedure FreeAndNil(const [ref] Obj: TObject); inline;  // System.SysUtils, Delphi 10.4+
 ```
 
-`FreeAndNil` frees the object and sets the variable to `nil`. This prevents dangling pointer access. The type-safe signature (Delphi 10.4+) ensures that only `TObject` descendants are accepted, preventing misuse with non-object variables. The parameter must be a `var` parameter — not `const` — because the routine mutates the caller's variable.
+`FreeAndNil` sets the caller's variable to `nil` and then frees the object it referenced. (The variable is cleared *before* `Free` runs, so it is already `nil` if the destructor raises.)
+
+The signature is deliberately unusual. Before Delphi 10.4 it was `procedure FreeAndNil(var Obj);` — an untyped `var` parameter that silently accepted any variable, including interface references and records. Delphi 10.4 changed it to `const [ref] Obj: TObject` so that only `TObject`-typed expressions compile. A `var Obj: TObject` parameter could not be used instead, because Delphi requires an exact type match for `var` arguments and would reject a `TButton` variable. `[ref]` forces the argument to be passed by address, and the RTL implementation writes `nil` through that address with a typecast (`TObject(Pointer(@Obj)^) := nil`) despite the `const`. A consequence: because the parameter is `const`, the compiler does not require an assignable argument — for example, a read-only property backed directly by a field can be passed, and its field is set to `nil`.
 
 ### 14.3 Reference Counting
 
@@ -4180,17 +4219,16 @@ end;
 
 ### 16.2 Supported Architectures
 
-| Platform | Instruction Set |
-|----------|-----------------|
-| Win32    | x86 (IA-32) with SSE/SSE2/AVX extensions |
-| Win64    | x86-64 (AMD64) |
-| Win64 Arm | ARM64 (Arm64EC) (Delphi 13.1+) |
-| Linux64  | x86-64 |
-| macOS64  | x86-64 or ARM64 (Apple Silicon) |
-| Android  | ARM32 (ARMV7) or ARM64 (AArch64) |
-| iOS      | ARM64 |
+Inline assembly is supported **only** by the two classic (non-LLVM) Windows compilers:
 
-Inline assembly syntax varies by target platform. Win32 uses Intel syntax (register-based calling convention by default). Win64 uses Microsoft x64 calling convention.
+| Platform | Compiler | Inline assembly |
+|----------|----------|-----------------|
+| Win32    | DCC32 | **Supported** — x86 (IA-32), Intel syntax, including SSE through AVX2/AVX-512 instructions |
+| Win64    | DCC64 | **Supported** — x86-64, with the restriction that a routine must be written either entirely in assembly or entirely in Pascal; `asm` blocks cannot be mixed with Pascal statements in one routine body |
+| Win64 Arm (Arm64EC, Delphi 13.1+) | LLVM-based | **Not supported** |
+| Linux64, macOS (x64 and ARM64), iOS, Android | LLVM-based | **Not supported** |
+
+On every LLVM-based target an `asm` block is a compile-time error, so code that must be portable needs a Pascal implementation behind a conditional (e.g., `{$IF Defined(CPUX86) or Defined(CPUX64)}` together with `{$IFDEF MSWINDOWS}`). (Older Embarcadero documentation that lists "OS X" or "macOS" as supporting inline assembly refers to the retired 32-bit macOS compiler, not to the current 64-bit LLVM-based ones.)
 
 ### 16.3 Accessing Pascal Symbols
 
@@ -4232,7 +4270,7 @@ The `assembler` directive is optional (the presence of `asm..end` is sufficient)
 
 1. `asm` blocks cannot be used in `inline` routines.
 2. `asm` blocks in generic types/methods are not portable.
-3. Platform-specific assembly makes code non-portable.
+3. Inline assembly is available only on Win32 and Win64 ([§16.2](#162-supported-architectures)); on Win64, a routine cannot mix `asm` blocks with Pascal statements.
 4. The compiler does not optimize across `asm` boundaries.
 
 ---
@@ -4264,7 +4302,7 @@ Directives fall into three categories:
 | `{$G+}` / `{$IMPORTEDDATA ON}` | ON | Allow imported data references |
 | `{$H+}` / `{$LONGSTRINGS ON}` | ON | `string` = `UnicodeString` (vs `ShortString`) |
 | `{$I+}` / `{$IOCHECKS ON}` | ON | I/O error checking |
-| `{$J+}` / `{$WRITEABLECONST ON}` | ON | Typed constants are writable (initialized variables) |
+| `{$J-}` / `{$WRITEABLECONST OFF}` | OFF | `{$J+}`: typed constants are writable (initialized variables); `{$J-}` (default): typed constants are read-only |
 | `{$L+}` / `{$LOCALSYMBOLS ON}` | ON | Local symbol debug info |
 | `{$M-}` / `{$TYPEINFO OFF}` | OFF | Generate published RTTI |
 | `{$O+}` / `{$OPTIMIZATION ON}` | ON | Compiler optimization |
@@ -4310,6 +4348,7 @@ Directives fall into three categories:
 | `{$MINSTACKSIZE size}` | Minimum stack size |
 | `{$MAXSTACKSIZE size}` | Maximum stack size |
 | `{$SETPEFLAGS flags}` | PE header flags |
+| `{$TEXTBLOCK NATIVE\|CR\|LF\|CRLF}` | Line-break style for multi-line string literals (Delphi 12+; default `NATIVE`) — see [§1.8.1](#181-multi-line-string-literals) |
 | `{$PUSHOPT}` | Save current compiler options (Delphi 13+) |
 | `{$POPOPT}` | Restore previously saved compiler options (Delphi 13+) |
 
@@ -5277,10 +5316,10 @@ A value of type `Source` can be assigned to a variable of type `Dest` if:
 
 When resolving an unqualified identifier, the compiler searches in this order:
 
-1. Local scope (current block — innermost to outermost nested scope).
-2. Enclosing routine scopes (for nested routines).
-3. Class/record scope (if in a method body — including inherited members).
-4. `with` scopes (if active, innermost first).
+1. `with` scopes, if the identifier appears inside one or more `with` statements (innermost `with` first; within one `with A, B do`, `B` before `A`).
+2. Local scope (current block — innermost to outermost nested scope).
+3. Enclosing routine scopes (for nested routines).
+4. Class/record scope (if in a method body — including inherited members).
 5. Unit implementation scope (private declarations).
 6. Unit interface scope (public declarations).
 7. Implementation `uses` clause (right to left — last unit wins).
@@ -5288,6 +5327,23 @@ When resolving an unqualified identifier, the compiler searches in this order:
 9. `System` unit.
 
 The first match found is used. A qualified identifier (`UnitName.Ident`) bypasses this search and goes directly to the specified unit.
+
+**`with` scopes are searched first.** Members of a `with` designator shadow *every* other declaration visible at that point: local variables, parameters, `Result`, members of `Self`, and globals. This is the source of the best-known `with` bugs:
+
+```pascal
+procedure TMyForm.ResetBounds(var R: TRect);
+var
+  Left: Integer;
+begin
+  with R do
+  begin
+    Left := 0;      // assigns R.Left, not the local variable Left
+    Caption := '';  // TRect has no Caption, so this resolves to Self.Caption
+  end;
+end;
+```
+
+If a field is later added to the type of a `with` designator with the same name as a local or `Self` member, existing code inside the `with` silently starts referring to the new field. See [§6.14](#614-the-with-statement).
 
 ### E.2 Overload Resolution
 
